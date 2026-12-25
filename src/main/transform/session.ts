@@ -25,6 +25,7 @@ import {
   snapshotClipboard,
   type ClipboardSnapshot,
 } from '../insert/clipboard.js'
+import { checkFocusedField, type FieldKind } from '../insert/password-field.js'
 import { captureTarget } from '../insert/target.js'
 import { getSecret } from '../secrets.js'
 import { readSettings } from '../settings.js'
@@ -61,6 +62,7 @@ const DISMISS_MS: Record<string, number> = {
   offline: 2400,
   'rate-limited': 2400,
   blocked: 3200,
+  password: 2400,
   error: 3600,
 }
 
@@ -106,6 +108,13 @@ const CUT_DEADLINE_MS = 1500
 /** Between Ctrl+A and Ctrl+X. Selection is local to the app and fast. */
 const SELECT_SETTLE_MS = 40
 
+/** Thrown instead of pasting. Focus moved somewhere text must never go. */
+class PasswordFieldError extends Error {
+  constructor() {
+    super('The cursor had moved to a password field, so nothing was typed.')
+  }
+}
+
 class TransformSession {
   #phase: Phase = 'idle'
   #abort: AbortController | null = null
@@ -113,6 +122,8 @@ class TransformSession {
   /** Bumped on every run and cancel, so late async work can tell it is stale. */
   #gen = 0
   #ruleName = ''
+  /** What the cursor was in when the combo was pressed. */
+  #field: Promise<FieldKind> = Promise.resolve('unknown')
 
   /** The user's clipboard, taken once and put back once, at the very end. */
   #saved: ClipboardSnapshot | null = null
@@ -147,6 +158,8 @@ class TransformSession {
     this.#phase = 'arming'
     this.#ruleName = rule.name
     this.#gen += 1
+    // Asked on the press so the answer is usually in by the time the keys lift.
+    this.#field = checkFocusedField('start')
     this.#clearDismiss()
     this.#state('transforming', rule.name)
     showWidget()
@@ -186,6 +199,15 @@ class TransformSession {
     const target = await captureTarget()
     if (gen !== this.#gen) return
 
+    // Before any key is sent. A password must not be copied out of its field,
+    // let alone handed to a provider.
+    const field = await this.#field
+    if (gen !== this.#gen) return
+    if (field === 'password') {
+      this.#settle('password')
+      return
+    }
+
     /* ---------------------------------------------------------- read ---- */
 
     this.#phase = 'reading'
@@ -224,22 +246,46 @@ class TransformSession {
     const { text, grab } = grabbed
 
     /**
-     * Undo the read. Every exit below this line calls it before settling.
+     * Undo the read, hand the clipboard back, then report. Every exit below
+     * this line that did not paste a result goes through here.
      *
      * Selection mode removed nothing — Ctrl+C is not destructive and the
      * selection is still live on screen — so putting it "back" would DUPLICATE
      * the text. Field mode emptied the field and must refill it.
+     *
+     * When it cannot be refilled, the text goes on the clipboard and STAYS
+     * there: dropping `#saved` is what stops `#release` from restoring the old
+     * clipboard over the only copy left. That outranks the original reason for
+     * stopping, because the user has to know where their text went.
      */
-    const putBack = async (): Promise<void> => {
-      if (grab === 'selection') return
-      try {
-        await this.#paste(text)
-      } catch {
-        // Nothing left to try. The text is still on the clipboard at this
-        // point, so the user can paste it themselves — which is the only
-        // reason this is survivable. `#release` will not overwrite it: the
-        // clipboard no longer holds what we last wrote.
+    const undo = async (report?: () => void): Promise<void> => {
+      let stranded: unknown = null
+      if (grab === 'field') {
+        try {
+          await this.#paste(text)
+        } catch (err) {
+          stranded = err
+          clipboard.writeText(text)
+          this.#saved = null
+        }
       }
+      this.#release()
+
+      if (!stranded) {
+        report?.()
+        return
+      }
+      // Esc already returned this session to idle, and another may have started
+      // since. Its widget state is not ours to replace.
+      if (gen !== this.#gen && this.busy) return
+      const why =
+        stranded instanceof PasswordFieldError
+          ? stranded.message
+          : 'Your original text could not be put back.'
+      this.#settle(
+        stranded instanceof PasswordFieldError ? 'password' : 'error',
+        `${why} Your original text is on the clipboard. Paste it where you need it.`,
+      )
     }
 
     // No elevation check here on purpose. The read above already sent Ctrl+C
@@ -247,8 +293,7 @@ class TransformSession {
     // input reaches it — the one thing the probe exists to predict.
 
     if (gen !== this.#gen) {
-      await putBack()
-      this.#release()
+      await undo()
       return
     }
 
@@ -265,17 +310,14 @@ class TransformSession {
         signal: this.#abort.signal,
       })
     } catch (err) {
-      await putBack()
-      this.#release()
-      this.#failed(err)
+      await undo(() => this.#failed(err))
       return
     } finally {
       this.#abort = null
     }
 
     if (gen !== this.#gen) {
-      await putBack()
-      this.#release()
+      await undo()
       return
     }
 
@@ -285,11 +327,13 @@ class TransformSession {
     try {
       // In selection mode this replaces the still-live selection; in field mode
       // it fills the field the cut emptied. Same call either way.
-      await this.#paste(output)
+      await this.#paste(output, gen)
     } catch (err) {
-      await putBack()
-      this.#release()
-      this.#settle('error', err instanceof Error ? err.message : 'Could not insert the text.')
+      await undo(() => {
+        if (gen !== this.#gen) return // Esc already settled this
+        if (err instanceof PasswordFieldError) this.#settle('password', err.message)
+        else this.#settle('error', err instanceof Error ? err.message : 'Could not insert the text.')
+      })
       return
     }
 
@@ -392,7 +436,17 @@ class TransformSession {
     clipboard.writeText(text)
   }
 
-  async #paste(text: string): Promise<void> {
+  /**
+   * The only way text leaves this session, so the password check lives here
+   * rather than at each caller: focus can move during the round trip, and that
+   * applies to putting the original back just as much as to the result.
+   *
+   * `gen` is passed for the result only. Esc during the check must stop a
+   * result from landing, but must not stop the original from going back.
+   */
+  async #paste(text: string, gen?: number): Promise<void> {
+    if ((await checkFocusedField('paste')) === 'password') throw new PasswordFieldError()
+    if (gen !== undefined && gen !== this.#gen) throw new TransformError('cancelled', 'Cancelled.')
     this.#wrote = text
     await pasteText(text)
   }

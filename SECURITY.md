@@ -61,6 +61,13 @@ is a path-traversal hole.
 **The keyboard hook does not log.** It matches modifier keycodes to start and
 stop recording and discards everything else. It writes nothing to disk.
 
+**Password fields are refused.** Before any audio is used, and again right
+before text is pasted, the app asks Windows UI Automation whether the focused
+control is a password field. If it is, the recording is discarded: no clip is
+sent, no transcript or audio file is saved, and nothing is typed. A Transform
+sends no keystrokes there at all. The check reads only the control's type,
+owning process and password flag, never its contents.
+
 ## What is not protected
 
 Stated plainly so nobody assumes otherwise:
@@ -69,6 +76,10 @@ Stated plainly so nobody assumes otherwise:
   readable by anything running as your Windows user. Full-disk encryption
   (BitLocker) is the intended protection, and Windows already provides it.
   Adding a login screen to the app would not change this — see `CLAUDE.md` §2.
+- **Password detection depends on the app underneath.** An app that does not
+  report its fields to UI Automation cannot be recognised, and neither can a
+  password revealed with a "show" button. When Windows gives no answer the app
+  types as normal, because refusing would disable dictation in every such app.
 - **Releases are not code signed.** Verify the published SHA256 checksum, or
   build from source.
 - **Audio goes to a third party.** Groq receives your recorded speech and is

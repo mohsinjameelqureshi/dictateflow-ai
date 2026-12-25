@@ -18,7 +18,7 @@ sitting in your input field, in place.
 
 ![The Dictation view: every session you have dictated, stored locally](docs/screenshots/dictation.png)
 
-> **Status:** v1.1.0, Windows x64 only. Built by one person for their own
+> **Status:** v1.1.2, Windows x64 only. Built by one person for their own
 > daily use, then opened up. It works, it is not polished for scale, and there
 > is no support commitment.
 
@@ -243,6 +243,14 @@ These are real and documented rather than hidden:
   input to a process running as administrator. This is Windows UIPI, not a
   bug. Dictating into an admin terminal shows "Can't type into this window"
   rather than pretending it worked.
+- **It will not type into password fields.** Press the shortcut in one and the
+  widget says "Off in password fields": nothing is sent, saved or typed. The
+  cursor is checked again just before the text goes in, so moving to a password
+  field while a clip is being transcribed types nothing either. This relies on
+  the app underneath telling Windows that the field holds a password. Browsers
+  and standard Windows controls do; an app that draws its own text boxes may
+  not. A password you have revealed with a "show" button is an ordinary text
+  field as far as Windows can tell.
 - **Groq needs a network connection.** Expect 1 to 2 seconds between releasing
   the key and text appearing. Roughly 95% of that is network round-trip and
   free-tier queueing, not transcription. Moonshine has no such dependency, but

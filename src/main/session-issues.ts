@@ -5,6 +5,7 @@ const DEFAULT_MESSAGES: Record<SessionIssueState, string> = {
   offline: 'The cloud service could not be reached. Check your connection and try again.',
   'rate-limited': 'The provider is receiving too many requests. Wait a moment and try again.',
   blocked: 'Windows prevented typing into the target window. Try a window running with the same permissions as DictateFlow.',
+  password: 'The cursor was in a password field, so nothing was typed or saved. Click a different field and try again.',
   'no-speech': 'No speech was detected. Check the selected microphone and hold the shortcut while speaking.',
   'no-text': 'No text was available to transform. Select text in an editable field and try the shortcut again.',
 }

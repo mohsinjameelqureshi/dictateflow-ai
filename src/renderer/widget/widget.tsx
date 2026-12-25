@@ -3,6 +3,7 @@ import {
   Ban,
   Check,
   Loader2,
+  LockKeyhole,
   Mic,
   MicOff,
   TextCursorInput,
@@ -18,7 +19,8 @@ import { Recorder } from './recorder.js'
 import { Waveform } from './waveform.js'
 
 /**
- * All nine states from §11, the three transform states, and the generic error.
+ * All nine states from §11, the three transform states, the password refusal,
+ * and the generic error.
  * Copy follows §12: sentence case, active voice, says what happened — never
  * apologises, never vague.
  *
@@ -37,6 +39,7 @@ const COPY: Partial<Record<WidgetState, string>> = {
   'rate-limited': 'Rate limited · See app',
   blocked: 'Typing blocked · See app',
   error: 'Error · See app',
+  password: 'Off in password fields',
   transformed: 'Transformed',
   'no-text': 'Nothing to transform',
 }
@@ -46,6 +49,7 @@ const TONE: Partial<Record<WidgetState, string>> = {
   transformed: 'text-success',
   'no-speech': 'text-ink-muted',
   'no-text': 'text-ink-muted',
+  password: 'text-ink-muted',
   offline: 'text-danger',
   'rate-limited': 'text-danger',
   blocked: 'text-danger',
@@ -71,6 +75,8 @@ function Icon({ state }: { state: WidgetState }) {
       return <TimerReset className={`${cls} text-danger`} />
     case 'blocked':
       return <Ban className={`${cls} text-danger`} />
+    case 'password':
+      return <LockKeyhole className={`${cls} text-ink-subtle`} />
     // The same mark the sidebar's Transform entry uses, so the widget says
     // which of the app's two jobs is happening without needing a word for it.
     case 'transforming':

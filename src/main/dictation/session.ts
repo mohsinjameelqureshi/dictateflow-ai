@@ -21,6 +21,7 @@ import { writeRecording, type WrittenRecording } from '../audio/store.js'
 import { broadcastDictationsChanged } from '../broadcast.js'
 import { insertText, pressEnter } from '../insert/clipboard.js'
 import { parsePressEnter } from '../insert/commands.js'
+import { checkFocusedField, type FieldKind } from '../insert/password-field.js'
 import { captureTarget, type InsertTarget } from '../insert/target.js'
 import { getApiKey } from '../secrets.js'
 import { readSettings } from '../settings.js'
@@ -44,12 +45,15 @@ const DISMISS_MS: Record<string, number> = {
   offline: 2400,
   'rate-limited': 2400,
   blocked: 3200,
+  password: 2400,
   error: 3200,
 }
 
 class DictationSession {
   #phase: Phase = 'idle'
   #target: InsertTarget | null = null
+  /** What the cursor was in at key-down. */
+  #field: Promise<FieldKind> = Promise.resolve('unknown')
   #abort: AbortController | null = null
   #dismissTimer: NodeJS.Timeout | null = null
   #clip: ((payload: ClipPayload | null) => void) | null = null
@@ -69,7 +73,16 @@ class DictationSession {
     this.#gen += 1
     this.#clearDismiss()
 
-    this.#beginning = this.#openMic(this.#gen)
+    const gen = this.#gen
+    this.#field = checkFocusedField('start')
+    // Refuse as soon as the answer is in, normally while the key is still held,
+    // so nobody speaks a whole password at a widget that looks like it is
+    // listening. `#process` waits for the same answer before using the audio.
+    void this.#field.then((field) => {
+      if (field === 'password' && gen === this.#gen && this.busy) this.#discard('password')
+    })
+
+    this.#beginning = this.#openMic(gen)
     await this.#beginning
   }
 
@@ -120,7 +133,12 @@ class DictationSession {
 
   cancel(): void {
     if (!this.busy) return
+    // §11 — Cancelled fades out and inserts nothing. It is not an error.
+    this.#discard('cancelled')
+  }
 
+  /** Stop at whatever stage this is and throw the audio away. */
+  #discard(state: 'cancelled' | 'password'): void {
     // Invalidates any in-flight #openMic, so a cancelled tap cannot start
     // recording after the fact.
     this.#gen += 1
@@ -131,8 +149,7 @@ class DictationSession {
     this.#clip?.(null)
     this.#clip = null
 
-    // §11 — Cancelled fades out and inserts nothing. It is not an error.
-    this.#settle('cancelled')
+    this.#settle(state)
   }
 
   /** Called by the IPC handler when the widget returns its buffer. */
@@ -173,6 +190,15 @@ class DictationSession {
     // before anything is uploaded.
     if (meta.durationMs < MIN_CLIP_MS || meta.peak < MIN_CLIP_PEAK) {
       this.#settle('no-speech')
+      return
+    }
+
+    // Before the audio goes anywhere. The refusal in `begin` normally lands
+    // first; this covers a clip that finished before the answer did.
+    const startedIn = await this.#field
+    if (this.#phase !== 'working') return
+    if (startedIn === 'password') {
+      this.#discard('password')
       return
     }
 
@@ -262,16 +288,32 @@ class DictationSession {
     // rawText still has "press enter" in it, because it was said.
     const command = parsePressEnter(replaced.text, settings.pressEnterCommand === 'true')
 
+    // §6.4 — a non-elevated process cannot send input to an elevated window.
+    // Detect it and say so, rather than appearing to succeed.
+    const blocked = this.#target ? await this.#target.elevated : false
+    // Asked again, and asked last: a transcription takes a second or two, which
+    // is long enough to tab from a username into the password under it.
+    const landingIn = await checkFocusedField('paste')
+    if (this.#phase !== 'working') return // cancelled while the probes finished
+
+    // Only a `clear` start proves these words were not meant for this field.
+    // Without that proof they may BE the password, so they are not saved either.
+    if (landingIn === 'password' && startedIn !== 'clear') {
+      this.#discard('password')
+      return
+    }
+
     // §8 — the file is written HERE, past every guard that can still decide no
-    // row gets created. Everything below this line persists on all three of its
+    // row gets created. Everything below this line persists on every one of its
     // exits, so there is no path where a clip is kept for a session that
-    // produced nothing: cancelled, too short and too quiet all returned above.
+    // produced nothing: cancelled, too short, too quiet and spoken into a
+    // password field all returned above.
     //
     // File before row (§6.8). A stray file is swept on the next start; a row
     // pointing at nothing is a Play button that is permanently broken.
     const recording = keepRecording(settings, clip)
 
-    // Bound once rather than repeated at each of the three exits below. They
+    // Bound once rather than repeated at each of the exits below. They
     // all persist exactly the same row, and three copies of a seven-argument
     // call is how one of them quietly ends up different from the others.
     const save = (): void =>
@@ -285,13 +327,18 @@ class DictationSession {
         recording,
       })
 
-    // §6.4 — a non-elevated process cannot send input to an elevated window.
-    // Detect it and say so, rather than appearing to succeed.
-    const blocked = this.#target ? await this.#target.elevated : false
-    if (this.#phase !== 'working') return // cancelled while the probe finished
     if (blocked) {
       save()
       this.#settle('blocked')
+      return
+    }
+
+    if (landingIn === 'password') {
+      save()
+      this.#settle(
+        'password',
+        'The cursor had moved to a password field, so nothing was typed. Your transcript is saved in Dictation, where you can copy it.',
+      )
       return
     }
 

@@ -3,6 +3,7 @@ import { closeDb, initDb } from '../db/client.js'
 import { runAudioMaintenance } from './audio/maintenance.js'
 import { registerAudioProtocol, registerAudioScheme } from './audio/protocol.js'
 import { AUDIO_SCHEME } from '../shared/types.js'
+import { stopPasswordCheck } from './insert/password-field.js'
 import { registerIpcHandlers } from './ipc/handlers.js'
 import { broadcastMoonshineProgress, broadcastMoonshineStatus } from './broadcast.js'
 import {
@@ -154,6 +155,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('will-quit', () => {
     stopShortcut()
+    stopPasswordCheck()
     // The inference child does not outlive the app. Without this a killed
     // window leaves a utilityProcess holding a 292MB model resident.
     stopMoonshine()

@@ -664,6 +664,8 @@ export type WidgetState =
   | 'blocked'
   | 'cancelled'
   | 'error'
+  /** The cursor is in a password field. A refusal, not a failure. */
+  | 'password'
   /* Transform (docs/transform-feature-plan.md §8). Three states rather than
      reusing `processing`/`success`, because the widget is the only feedback
      the user gets and "Transcribing…" during a transform is a lie. Every OTHER
@@ -686,7 +688,7 @@ export interface WidgetStatePayload {
 }
 
 export type SessionSource = 'dictation' | 'transform'
-export type SessionIssueState = 'error' | 'offline' | 'rate-limited' | 'blocked' | 'no-speech' | 'no-text'
+export type SessionIssueState = 'error' | 'offline' | 'rate-limited' | 'blocked' | 'password' | 'no-speech' | 'no-text'
 
 /** Recent failures live in main-process memory until cleared or the app quits. */
 export interface SessionIssue {

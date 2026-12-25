@@ -12,10 +12,16 @@ function title(issue: SessionIssue): string {
     case 'offline': return 'Connection unavailable'
     case 'rate-limited': return 'Provider rate limit'
     case 'blocked': return 'Text insertion blocked'
+    case 'password': return 'Password field skipped'
     case 'no-speech': return 'No speech detected'
     case 'no-text': return 'No text to transform'
     default: return issue.source === 'transform' ? 'Transform failed' : 'Dictation failed'
   }
+}
+
+/** Expected outcomes, listed so they can be explained but not flagged in red. */
+function isMild(issue: SessionIssue): boolean {
+  return issue.state === 'no-speech' || issue.state === 'no-text' || issue.state === 'password'
 }
 
 export function RecentIssues() {
@@ -68,7 +74,7 @@ export function RecentIssues() {
   }
 
   const label = issues.length ? `Recent issues (${issues.length})` : 'Recent issues'
-  const hasErrors = issues.some((issue) => issue.state !== 'no-speech' && issue.state !== 'no-text')
+  const hasErrors = issues.some((issue) => !isMild(issue))
   return (
     <>
       <Tooltip label={label}>
@@ -125,7 +131,7 @@ export function RecentIssues() {
               {issues.map((issue) => (
                 <li key={issue.id} className="rounded-lg border border-line bg-panel p-4">
                   <div className="flex items-start gap-2">
-                    <CircleAlert size={16} className={cn('mt-0.5 shrink-0', issue.state === 'no-speech' || issue.state === 'no-text' ? 'text-ink-muted' : 'text-danger')} aria-hidden />
+                    <CircleAlert size={16} className={cn('mt-0.5 shrink-0', isMild(issue) ? 'text-ink-muted' : 'text-danger')} aria-hidden />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-ink">{title(issue)}</p>
                       <p className="mt-1 break-words text-xs text-ink-muted">
